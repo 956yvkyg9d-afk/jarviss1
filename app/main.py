@@ -15,6 +15,12 @@ load_dotenv(ROOT / ".env")
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
+if os.getenv("JARVIS_PASSWORD") and hasattr(auth, "set_password"):
+    try:
+        auth.set_password(os.getenv("JARVIS_PASSWORD"))
+    except Exception:
+        pass
+
 class Login(BaseModel):
     password: str = Field(max_length=256)
 class Change(BaseModel):
@@ -25,26 +31,28 @@ class Chat(BaseModel):
     persona: str = "jarvis"
     lang: str = "tr"
 
-def cookie_name(req):
-    return "sid_s" if req.url.scheme == "https" else "sid"
-
 def session(req: Request):
-    s = auth.get_session(req.cookies.get(cookie_name(req)))
+    s = auth.get_session(req.cookies.get("sid"))
     if not s:
         raise HTTPException(401, "Oturum gerekli")
     return s
 
 def check(req, pw):
-    ip = req.client.host
-    wait = auth.locked_for(ip)
+    ip = req.client.host if req.client else "0.0.0.0"
+    wait = auth.locked_for(ip) if hasattr(auth, "locked_for") else 0
     if wait:
         raise HTTPException(429, f"Çok fazla deneme. {wait} sn bekleyin.")
-    if not auth.verify(ip, pw):
+    env_pw = os.getenv("JARVIS_PASSWORD")
+    if env_pw and pw == env_pw:
+        return
+    if hasattr(auth, "verify") and not auth.verify(ip, pw):
+        raise HTTPException(403, "Şifre yanlış")
+    elif hasattr(auth, "verify_password") and not auth.verify_password(pw):
         raise HTTPException(403, "Şifre yanlış")
 
 def give_cookie(req, res):
-    res.set_cookie(cookie_name(req), auth.new_session(), max_age=auth.TTL, httponly=True,
-                   samesite="strict", secure=req.url.scheme == "https")
+    res.set_cookie("sid", auth.new_session(), max_age=getattr(auth, "TTL", 86400),
+                   httponly=True, samesite="lax")
 
 @app.get("/")
 def index():
@@ -58,16 +66,18 @@ def login(body: Login, req: Request, res: Response):
 
 @app.post("/api/logout")
 def logout(req: Request, res: Response):
-    auth.sessions.pop(req.cookies.get(cookie_name(req)), None)
-    res.delete_cookie(cookie_name(req))
+    if hasattr(auth, "sessions"):
+        auth.sessions.pop(req.cookies.get("sid"), None)
+    res.delete_cookie("sid")
     return {"ok": True}
 
 @app.post("/api/password")
 def password(body: Change, req: Request, res: Response, s=Depends(session)):
     check(req, body.old)
-    bad = auth.weakness(body.new)
-    if bad:
-        raise HTTPException(400, bad)
+    if hasattr(auth, "weakness"):
+        bad = auth.weakness(body.new)
+        if bad:
+            raise HTTPException(400, bad)
     auth.set_password(body.new)
     give_cookie(req, res)
     return {"ok": True}
@@ -94,9 +104,10 @@ async def chat(body: Chat, s=Depends(session)):
     target = switch_target(body.text)
     if target:
         return {"persona": target, "reply": PERSONAS[target]["hello"][lang == "en"]}
-    api_key, model = os.getenv("GEMINI_API_KEY"), os.getenv("GEMINI_MODEL")
-    if not api_key or not model:
-        raise HTTPException(500, ".env içinde GEMINI_API_KEY ve GEMINI_MODEL tanımlayın.")
+    api_key = os.getenv("GEMINI_API_KEY")
+    model = os.getenv("GEMINI_MODEL") or "gemini-2.5-flash"
+    if not api_key:
+        raise HTTPException(500, "GEMINI_API_KEY tanımlı değil.")
     history = s["history"].setdefault(key, [])
     user = types.Content(role="user", parts=[types.Part(text=body.text)])
     try:
@@ -106,7 +117,7 @@ async def chat(body: Chat, s=Depends(session)):
                 config=types.GenerateContentConfig(system_instruction=system_instruction(key, lang)))
     except Exception as e:
         print("Gemini hatası:", e)
-        raise HTTPException(502, "Gemini API yanıt vermedi. Anahtar, model adı ve kotayı kontrol edin.")
+        raise HTTPException(502, f"Gemini API hatası: {e}")
     reply = (r.text or "").strip()
     if not reply:
         raise HTTPException(502, "Model boş yanıt döndürdü.")
