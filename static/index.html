@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>J.A.R.V.I.S.</title><link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<div id="login">
+  <div class="reactor"><i></i></div>
+  <h1>Stark sistemi kilitli</h1>
+  <input id="pw" type="password" placeholder="Şifre" autocomplete="current-password">
+  <button id="enter">Giriş yap</button>
+  <p id="lerr"></p>
+</div>
+<div id="app" class="hide">
+  <header>
+    <div class="reactor small" id="core"><i></i></div>
+    <div class="title"><b id="name">J.A.R.V.I.S.</b><span id="state">Hazır</span></div>
+    <div id="wave"><s></s><s></s><s></s><s></s><s></s></div>
+    <button id="gear">Ayarlar</button>
+  </header>
+  <nav id="personas"></nav>
+  <div id="panel" class="hide">
+    <button id="lang">Dil: Türkçe</button>
+    <button id="mute">Ses: açık</button>
+    <button id="stop">Konuşmayı durdur</button>
+    <label>Ses seviyesi <input id="vol" type="range" min="0" max="100" value="80"></label>
+    <label>Konuşma hızı <input id="speed" type="range" min="70" max="140" value="100"></label>
+    <input id="old" type="password" placeholder="Mevcut şifre">
+    <input id="new" type="password" placeholder="Yeni şifre">
+    <button id="change">Şifreyi değiştir</button>
+    <button id="logout">Çıkış yap</button>
+    <p id="msg"></p>
+  </div>
+  <main id="log"></main>
+  <footer>
+    <button id="mic">Basılı tut, konuş</button>
+    <input id="text" type="text" placeholder="Mesaj yazın" maxlength="4000">
+    <button id="send">Gönder</button>
+  </footer>
+</div>
+<script src="/static/app.js"></script>
+</body></html>
