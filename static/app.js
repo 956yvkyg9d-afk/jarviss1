@@ -1,26 +1,20 @@
-/* ES5 + GitHub Pages Bağımsız Mod: PS5 Gamepad, Şifre ve Gemini API */
+/* ES5 + FastAPI Backend Modu: PS5 Gamepad, Şifre, Gemini Sohbet ve Edge-TTS */
 (function () {
   function $(id) { return document.getElementById(id); }
-  
-  /* --- AYARLAR: ŞİFRENİ VE GEMINI API ANAHTARINI BURAYA YAZ --- */
-  var DEFAULT_PASS = "1234"; // İlk giriş şifren (Ayarlar'dan da değiştirebilirsin)
-  var GEMINI_KEY = "BURAYA_GEMINI_API_ANAHTARINI_YAPISTIR";
-  /* ---------------------------------------------------------- */
 
   var personas = {
-    jarvis: { key: "jarvis", name: "J.A.R.V.I.S.", color: "#4fd8ff", prompt: "Sen Tony Stark'ın yapay zeka asistanı J.A.R.V.I.S.'sin. Kısa, zeki, kibar ve Türkçe yanıt ver." },
-    friday: { key: "friday", name: "F.R.I.D.A.Y.", color: "#ff7b54", prompt: "Sen F.R.I.D.A.Y. adlı yapay zeka asistanısın. Enerjik, pratik ve doğrudan Türkçe yanıt ver." },
-    ultron: { key: "ultron", name: "U.L.T.R.O.N.", color: "#ff3b5c", prompt: "Sen Ultron'sun. Karizmatik, hafif alaycı ama yardımcı bir tonda kısa Türkçe yanıt ver." }
+    jarvis: { key: "jarvis", name: "J.A.R.V.I.S.", color: "#4fd8ff" },
+    friday: { key: "friday", name: "F.R.I.D.A.Y.", color: "#ff7b54" },
+    ultron: { key: "ultron", name: "U.L.T.R.O.N.", color: "#ff3b5c" }
   };
 
   var active = "jarvis", lang = "tr", muted = false, busy = false;
-  var savedPass = localStorage.getItem("jarvis_pw") || DEFAULT_PASS;
-  var savedKey = localStorage.getItem("jarvis_key") || GEMINI_KEY;
+  var audioEl = new Audio();
 
   function state(s) {
     $("state").textContent = s || "Hazır";
     $("core").className = "reactor small" + (s ? " busy" : "");
-    $("wave").className = s === "Konuşuyor" || s === "Dinliyor" ? "on" : "";
+    $("wave").className = (s === "Konuşuyor" || s === "Dinliyor") ? "on" : "";
   }
 
   function showLogin() {
@@ -49,7 +43,9 @@
   function select(key) {
     active = key;
     for (var k in personas) {
-      $("p-" + k).style.borderColor = k === key ? personas[k].color : "#24465e";
+      if ($("p-" + k)) {
+        $("p-" + k).style.borderColor = k === key ? personas[k].color : "#24465e";
+      }
     }
     $("name").textContent = personas[key].name;
     $("name").style.color = personas[key].color;
@@ -75,13 +71,16 @@
   }
 
   function stopAudio() {
+    try {
+      audioEl.pause();
+      audioEl.currentTime = 0;
+    } catch (e) {}
     if (window.speechSynthesis) window.speechSynthesis.cancel();
     state();
   }
 
-  function speak(text) {
+  function fallbackSpeak(text) {
     if (muted || !window.speechSynthesis) return state();
-    stopAudio();
     var u = new SpeechSynthesisUtterance(text);
     u.lang = lang === "tr" ? "tr-TR" : "en-US";
     u.volume = $("vol").value / 100;
@@ -91,15 +90,37 @@
     window.speechSynthesis.speak(u);
   }
 
+  function speak(text) {
+    if (muted) return state();
+    stopAudio();
+    state("Konuşuyor");
+
+    var x = new XMLHttpRequest();
+    x.open("POST", "/api/tts");
+    x.setRequestHeader("Content-Type", "application/json");
+    x.responseType = "blob";
+    x.onload = function () {
+      if (x.status === 200 && x.response && x.response.size > 0) {
+        var url = URL.createObjectURL(x.response);
+        audioEl.src = url;
+        audioEl.volume = $("vol").value / 100;
+        audioEl.playbackRate = $("speed").value / 100;
+        audioEl.onended = audioEl.onerror = function () {
+          URL.revokeObjectURL(url);
+          state();
+        };
+        audioEl.play().catch(function () { fallbackSpeak(text); });
+      } else {
+        fallbackSpeak(text);
+      }
+    };
+    x.onerror = function () { fallbackSpeak(text); };
+    x.send(JSON.stringify({ text: text, persona: active, lang: lang }));
+  }
+
   function send() {
     var text = $("text").value.replace(/^\s+|\s+$/g, "");
     if (!text || busy) return;
-    if (!savedKey || savedKey.indexOf("BURAYA_") === 0) {
-      var k = prompt("Gemini API Anahtarını gir (bir kez kaydedilir):");
-      if (!k) return;
-      savedKey = k.trim();
-      localStorage.setItem("jarvis_key", savedKey);
-    }
 
     stopAudio();
     busy = true;
@@ -107,35 +128,30 @@
     bubble(text);
     state("Düşünüyor");
 
-    var sysPrompt = personas[active].prompt + (lang === "en" ? " Reply in English." : " Türkçe yanıt ver.");
-    var url = "https://googleapis.com" + encodeURIComponent(savedKey);
-
     var x = new XMLHttpRequest();
-    x.open("POST", url);
+    x.open("POST", "/api/chat");
     x.setRequestHeader("Content-Type", "application/json");
     x.onload = function () {
       busy = false;
       if (x.status === 200) {
         try {
           var res = JSON.parse(x.responseText);
-          var reply = res.candidates[0].content.parts[0].text;
+          var reply = res.reply || res.response || res.text || "";
+          if (res.persona && personas[res.persona]) select(res.persona);
           bubble(reply, active);
           speak(reply);
           return;
         } catch (e) {}
       }
       state();
-      bubble("API Hatası (" + x.status + "): Anahtarını kontrol et.", active);
+      bubble("Sunucu hatası (" + x.status + "). Render loglarını kontrol et.", active);
     };
     x.onerror = function () {
       busy = false;
       state();
-      bubble("Bağlantı hatası.", active);
+      bubble("Sunucuya bağlanılamadı.", active);
     };
-    x.send(JSON.stringify({
-      systemInstruction: { parts: [{ text: sysPrompt }] },
-      contents: [{ role: "user", parts: [{ text: text }] }]
-    }));
+    x.send(JSON.stringify({ message: text, persona: active, lang: lang }));
   }
 
   /* Mikrofon (Sesle Konuşma) */
@@ -202,18 +218,30 @@
     var r = edge(7); if (r === 1) listen(); if (r === -1) release();
   }, 100);
 
-  /* Şifre Girişi ve Ayarlar */
+  /* Şifre Girişi ve Ayarlar (Python Sunucu Bağlantılı) */
   function login() {
-    if ($("pw").value === savedPass) {
-      sessionStorage.setItem("jarvis_auth", "ok");
-      $("lerr").textContent = "";
-      $("pw").value = "";
-      start();
-    } else {
-      $("lerr").textContent = "Hatalı şifre, Stark sistemi kilitli.";
-      $("pw").value = "";
-    }
+    var pw = $("pw").value;
+    if (!pw) return;
+    var x = new XMLHttpRequest();
+    x.open("POST", "/api/login");
+    x.setRequestHeader("Content-Type", "application/json");
+    x.onload = function () {
+      if (x.status === 200) {
+        sessionStorage.setItem("jarvis_auth", "ok");
+        $("lerr").textContent = "";
+        $("pw").value = "";
+        start();
+      } else {
+        $("lerr").textContent = "Hatalı şifre, Stark sistemi kilitli.";
+        $("pw").value = "";
+      }
+    };
+    x.onerror = function () {
+      $("lerr").textContent = "Sunucuya bağlanılamadı.";
+    };
+    x.send(JSON.stringify({ password: pw }));
   }
+
   $("enter").onclick = login;
   $("pw").onkeydown = function (e) { if (e.keyCode === 13) login(); };
   $("send").onclick = send;
@@ -223,15 +251,20 @@
   $("mute").onclick = function () { muted = !muted; this.textContent = muted ? "Ses: kapalı" : "Ses: açık"; if (muted) stopAudio(); };
   $("stop").onclick = stopAudio;
   $("change").onclick = function () {
-    if ($("old").value !== savedPass) {
-      $("msg").textContent = "Mevcut şifre hatalı.";
-      return;
-    }
-    if (!$("new").value) return;
-    savedPass = $("new").value;
-    localStorage.setItem("jarvis_pw", savedPass);
-    $("msg").textContent = "Şifre değiştirildi.";
-    $("old").value = $("new").value = "";
+    var oldPw = $("old").value, newPw = $("new").value;
+    if (!oldPw || !newPw) return;
+    var x = new XMLHttpRequest();
+    x.open("POST", "/api/change-password");
+    x.setRequestHeader("Content-Type", "application/json");
+    x.onload = function () {
+      if (x.status === 200) {
+        $("msg").textContent = "Şifre değiştirildi.";
+        $("old").value = $("new").value = "";
+      } else {
+        $("msg").textContent = "Mevcut şifre hatalı.";
+      }
+    };
+    x.send(JSON.stringify({ old_password: oldPw, new_password: newPw }));
   };
   $("logout").onclick = function () {
     sessionStorage.removeItem("jarvis_auth");
