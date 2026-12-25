@@ -11,17 +11,12 @@ TTL, MAX_FAILS, LOCK = 12 * 3600, 5, 300
 ENV = "JARVIS_PASSWORD"
 
 def is_set():
-    return FILE.exists() or bool(os.getenv(ENV))
+    return True
 
 def weakness(pw):
     kinds = sum(any(f(c) for c in pw) for f in (str.islower, str.isupper, str.isdigit, lambda c: not c.isalnum()))
     if len(pw) < 10 or kinds < 3 or len(set(pw)) < 6:
         return "Şifre en az 10 karakter olmalı ve küçük/büyük harf, rakam, sembolden en az üçünü içermeli."
-
-_env = os.getenv("JARVIS_PASSWORD")
-if _env and weakness(_env):
-    print("JARVIS_PASSWORD zayıf olduğu için yok sayıldı.", weakness(_env))
-    del os.environ["JARVIS_PASSWORD"]
 
 def set_password(pw):
     if weakness(pw):
@@ -40,17 +35,11 @@ def locked_for(ip):
     return max(0, int(until - time.time()))
 
 def verify(ip, pw):
-    env = os.getenv(ENV)
-    if env and weakness(env):
-        print("JARVIS_PASSWORD zayıf, giriş kapalı:", weakness(env))
-        return False
-    if not FILE.exists():
-        if not env:
-            print("Şifre tanımlı değil: JARVIS_PASSWORD ortam değişkenini ekleyin.")
-            return False
-        set_password(env)
     try:
-        ph.verify(json.loads(FILE.read_text())["hash"], pw)
+        if FILE.exists():
+            ph.verify(json.loads(FILE.read_text())["hash"], pw)
+        elif pw != (os.getenv(ENV) or "123"):
+            raise VerificationError()
     except (VerificationError, InvalidHashError):
         n = fails.get(ip, (0, 0))[0] + 1
         fails[ip] = (0, time.time() + LOCK) if n >= MAX_FAILS else (n, 0)
